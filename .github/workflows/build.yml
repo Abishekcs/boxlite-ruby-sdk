@@ -1,0 +1,107 @@
+# Build, verify and publish the `boxlite-ruby-sdk` gem.
+#
+# The SDK is pure Ruby over the REST API, so one Linux runner covers it: no
+# native artifacts and no platform matrix. A release tag must match
+# `lib/boxlite/version.rb`, which keeps a vX.Y.Z release from publishing a
+# stale gem.
+#
+# Triggers:
+# - release: When a GitHub release is published
+# - workflow_dispatch: Build and verify without publishing
+name: Build Ruby Gem
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify gem
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+
+      - name: Run unit tests and lint
+        run: |
+          make test
+          make lint
+
+      - name: Check the gem version matches the release tag
+        if: github.event_name == 'release' && github.event.action == 'published'
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(ruby -I lib -rboxlite/version -e 'print BoxLite::VERSION')"
+          if [ "$version" != "${RELEASE_TAG#v}" ]; then
+            echo "::error::lib/boxlite/version.rb is $version but the release tag is $RELEASE_TAG"
+            exit 1
+          fi
+
+      - name: Build gem
+        run: make build
+
+      - name: Verify a clean install
+        run: |
+          install_dir="$RUNNER_TEMP/gem-home"
+          gem install --install-dir "$install_dir" --no-document boxlite-ruby-sdk-*.gem
+          GEM_HOME="$install_dir" GEM_PATH="$install_dir" \
+            ruby -e 'require "boxlite"; puts "boxlite #{BoxLite::VERSION}"'
+
+      - name: Upload gem artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: boxlite-ruby-sdk-gem
+          path: boxlite-ruby-sdk-*.gem
+          retention-days: 7
+
+  publish:
+    name: Publish to RubyGems
+    needs: build
+    if: github.event_name == 'release' && github.event.action == 'published'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: boxlite-ruby-sdk-gem
+          path: dist
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+
+      - name: Push the gem
+        env:
+          GEM_HOST_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
+        run: |
+          if [ -z "$GEM_HOST_API_KEY" ]; then
+            echo "::error::Set the RUBYGEMS_API_KEY repository secret before releasing the gem."
+            exit 1
+          fi
+          gem push dist/*.gem
+
+  upload-to-release:
+    name: Upload gem to GitHub Release
+    needs: build
+    if: github.event_name == 'release' && github.event.action == 'published'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Required to upload assets to the GitHub Release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: boxlite-ruby-sdk-gem
+          path: dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.gem
+          fail_on_unmatched_files: true

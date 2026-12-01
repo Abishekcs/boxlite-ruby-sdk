@@ -1,0 +1,8 @@
+/.bundle/
+/Gemfile.lock
+/*.gem
+/pkg/
+/checksums/
+/coverage/
+/.rspec_status
+/.ruby-lsp/
