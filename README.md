@@ -6,6 +6,8 @@ and no scheduler of its own.
 
 The gem is named `boxlite-ruby-sdk`; require it as `boxlite`.
 
+See [docs/design.md](docs/design.md) for the architecture and milestone plan.
+
 ```ruby
 require "boxlite"
 
